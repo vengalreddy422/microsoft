@@ -1,57 +1,89 @@
-import streamlit as st
-import pandas as pd
+from pathlib import Path
+import warnings
+
 import joblib
+import pandas as pd
+import streamlit as st
 
-# Load saved model and features
-model = joblib.load("titanic_model.pkl")
-model_features = joblib.load("model_features.pkl")
 
-st.set_page_config(page_title="Titanic Predictor", page_icon="🚢")
-st.title("🚢 Titanic Survival Predictor")
-st.write("Enter passenger details to predict survival probability.")
+st.set_page_config(page_title="Titanic Survival Predictor")
 
-col1, col2 = st.columns(2)
+BASE_DIR = Path(__file__).resolve().parent
+MODEL_PATH = BASE_DIR / "titanic_model.pkl"
+FEATURES_PATH = BASE_DIR / "model_features.pkl"
 
-with col1:
-    pclass = st.selectbox("Passenger Class", [1, 2, 3], index=2)
-    sex = st.radio("Sex", ["male", "female"])
-    age = st.slider("Age", 0.0, 80.0, 28.0)
-    embarked = st.selectbox("Embarkation Port", ["Southampton", "Cherbourg", "Queenstown"])
 
-with col2:
-    fare = st.number_input("Fare Paid ($)", value=15.0, min_value=0.0)
-    sibsp = st.number_input("Siblings / Spouses aboard", value=0, min_value=0)
-    parch = st.number_input("Parents / Children aboard", value=0, min_value=0)
+@st.cache_resource
+def load_model():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        model = joblib.load(MODEL_PATH)
+    features = joblib.load(FEATURES_PATH)
+    return model, list(features)
 
-if st.button("Predict Survival", type="primary"):
-    # Replicate notebook feature engineering
-    is_alone = 1 if (sibsp == 0 and parch == 0) else 0
-    is_male = 1 if sex == "male" else 0
-    is_adult_male = 1 if (is_male and age >= 16) else 0
 
+st.title("Titanic Survival Predictor")
+st.write("Enter passenger details to estimate the probability of survival.")
+
+try:
+    model, feature_names = load_model()
+except Exception as exc:
+    st.error(f"Could not load the Titanic model: {exc}")
+    st.stop()
+
+left, right = st.columns(2)
+
+with left:
+    pclass = st.selectbox("Passenger class", options=[1, 2, 3], index=2)
+    sex = st.selectbox("Sex", options=["Female", "Male"])
+    age = st.number_input("Age", min_value=0.0, max_value=100.0, value=30.0, step=1.0)
+
+with right:
+    sibsp = st.number_input(
+        "Siblings / spouses aboard",
+        min_value=0,
+        max_value=10,
+        value=0,
+        step=1,
+    )
+    parch = st.number_input(
+        "Parents / children aboard",
+        min_value=0,
+        max_value=10,
+        value=0,
+        step=1,
+    )
+    fare = st.number_input("Fare", min_value=0.0, value=32.0, step=1.0)
+    embark_town = st.selectbox(
+        "Embarkation town",
+        options=["Cherbourg", "Queenstown", "Southampton"],
+        index=2,
+    )
+
+if st.button("Predict survival", type="primary"):
     input_data = {
-        'pclass': pclass,
-        'age': age,
-        'sibsp': sibsp,
-        'parch': parch,
-        'fare': fare,
-        'adult_male': is_adult_male,
-        'alone': is_alone,
-        'sex_male': sex == "male",
-        'embarked_Q': embarked == "Queenstown",
-        'embarked_S': embarked == "Southampton",
-        'who_man': (sex == "male" and age >= 16),
-        'who_woman': (sex == "female" and age >= 16)
+        "pclass": pclass,
+        "sex": 0 if sex == "Female" else 1,
+        "age": age,
+        "sibsp": sibsp,
+        "parch": parch,
+        "fare": fare,
+        "embark_town_Queenstown": int(embark_town == "Queenstown"),
+        "embark_town_Southampton": int(embark_town == "Southampton"),
     }
 
-    # Match exact training order
-    input_df = pd.DataFrame([input_data])[model_features]
-
-    prediction = model.predict(input_df)[0]
-    prob_survived = model.predict_proba(input_df)[0][1]
-
-    st.divider()
-    if prediction == 1:
-        st.success(f"**Survived!** Survival Chance: **{prob_survived * 100:.1f}%**")
+    missing = [name for name in feature_names if name not in input_data]
+    if missing:
+        st.error(f"The model requires unsupported features: {', '.join(missing)}")
     else:
-        st.error(f"**Did not survive.** Survival Chance: **{prob_survived * 100:.1f}%**")
+        passenger = pd.DataFrame([[input_data[name] for name in feature_names]], columns=feature_names)
+        probability = float(model.predict_proba(passenger)[0][1])
+        prediction = int(model.predict(passenger)[0])
+
+        if prediction == 1:
+            st.success(f"The passenger is predicted to survive ({probability:.1%} probability).")
+        else:
+            st.error(f"The passenger is predicted not to survive ({probability:.1%} probability).")
+
+        st.progress(probability)
+        st.caption("Prediction: 1 = survived, 0 = did not survive")
