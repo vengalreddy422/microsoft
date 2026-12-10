@@ -5,28 +5,24 @@ import joblib
 import pandas as pd
 import streamlit as st
 
-
 st.set_page_config(page_title="Titanic Survival Predictor")
 
 BASE_DIR = Path(__file__).resolve().parent
-MODEL_PATH = BASE_DIR / "titanic_model.pkl"
-FEATURES_PATH = BASE_DIR / "model_features.pkl"
+MODEL_PATH = BASE_DIR / "titanic_pipeline.pkl"
 
 
 @st.cache_resource
 def load_model():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        model = joblib.load(MODEL_PATH)
-    features = joblib.load(FEATURES_PATH)
-    return model, list(features)
+        return joblib.load(MODEL_PATH)
 
 
 st.title("Titanic Survival Predictor")
 st.write("Enter passenger details to estimate the probability of survival.")
 
 try:
-    model, feature_names = load_model()
+    model = load_model()
 except Exception as exc:
     st.error(f"Could not load the Titanic model: {exc}")
     st.stop()
@@ -61,29 +57,24 @@ with right:
     )
 
 if st.button("Predict survival", type="primary"):
-    input_data = {
+    # Pass raw values directly—the Pipeline handles scaling and one-hot encoding
+    passenger = pd.DataFrame([{
         "pclass": pclass,
-        "sex": 0 if sex == "Female" else 1,
+        "sex": sex,
         "age": age,
         "sibsp": sibsp,
         "parch": parch,
         "fare": fare,
-        "embark_town_Queenstown": int(embark_town == "Queenstown"),
-        "embark_town_Southampton": int(embark_town == "Southampton"),
-    }
+        "embark_town": embark_town,
+    }])
 
-    missing = [name for name in feature_names if name not in input_data]
-    if missing:
-        st.error(f"The model requires unsupported features: {', '.join(missing)}")
+    probability = float(model.predict_proba(passenger)[0][1])
+    prediction = int(model.predict(passenger)[0])
+
+    if prediction == 1:
+        st.success(f"The passenger is predicted to survive ({probability:.1%} probability).")
     else:
-        passenger = pd.DataFrame([[input_data[name] for name in feature_names]], columns=feature_names)
-        probability = float(model.predict_proba(passenger)[0][1])
-        prediction = int(model.predict(passenger)[0])
+        st.error(f"The passenger is predicted not to survive ({probability:.1%} probability).")
 
-        if prediction == 1:
-            st.success(f"The passenger is predicted to survive ({probability:.1%} probability).")
-        else:
-            st.error(f"The passenger is predicted not to survive ({probability:.1%} probability).")
-
-        st.progress(probability)
-        st.caption("Prediction: 1 = survived, 0 = did not survive")
+    st.progress(probability)
+    st.caption("Prediction: 1 = survived, 0 = did not survive")
