@@ -3,6 +3,13 @@ import warnings
 
 import joblib
 import pandas as pd
+import seaborn as sns
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 import streamlit as st
 
 st.set_page_config(page_title="Titanic Survival Predictor")
@@ -11,8 +18,51 @@ BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "titanic_pipeline.pkl"
 
 
+def train_and_save_model():
+    df = sns.load_dataset("titanic")
+    features = ["pclass", "sex", "age", "sibsp", "parch", "fare", "embark_town"]
+    X = df[features].copy()
+    y = df["survived"]
+
+    X["sex"] = X["sex"].str.capitalize()
+
+    numeric_features = ["pclass", "age", "sibsp", "parch", "fare"]
+    categorical_features = ["sex", "embark_town"]
+
+    preprocessor = ColumnTransformer(transformers=[
+        (
+            "num",
+            Pipeline([
+                ("imputer", SimpleImputer(strategy="median")),
+                ("scaler", StandardScaler()),
+            ]),
+            numeric_features,
+        ),
+        (
+            "cat",
+            Pipeline([
+                ("imputer", SimpleImputer(strategy="most_frequent")),
+                ("onehot", OneHotEncoder(drop="first", handle_unknown="ignore")),
+            ]),
+            categorical_features,
+        ),
+    ])
+
+    pipeline = Pipeline([
+        ("preprocessor", preprocessor),
+        ("classifier", LogisticRegression(max_iter=1000, random_state=42)),
+    ])
+
+    X_train, _, y_train, _ = train_test_split(X, y, test_size=0.2, random_state=42)
+    pipeline.fit(X_train, y_train)
+    joblib.dump(pipeline, MODEL_PATH)
+    return pipeline
+
+
 @st.cache_resource
 def load_model():
+    if not MODEL_PATH.exists():
+        return train_and_save_model()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return joblib.load(MODEL_PATH)
@@ -57,7 +107,6 @@ with right:
     )
 
 if st.button("Predict survival", type="primary"):
-    # Pass raw values directly—the Pipeline handles scaling and one-hot encoding
     passenger = pd.DataFrame([{
         "pclass": pclass,
         "sex": sex,
